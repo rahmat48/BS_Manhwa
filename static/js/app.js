@@ -733,6 +733,13 @@ async function loadResults(jobId) {
     // Select panels that have default_selected=true (speech bubbles are unchecked by default!)
     selectedRelPaths = new Set(allPanels.filter(p => p.default_selected !== false).map(p => p.rel_path));
 
+    // Default tampilkan episode pertama saja (per-episode, tidak semua sekaligus)
+    if (currentResults.chapters && currentResults.chapters.length > 0) {
+      currentChapterTab = currentResults.chapters[0].chapter_number.toString();
+    } else {
+      currentChapterTab = 'all';
+    }
+
     // Stats
     resChapterTitle.textContent = currentResults.manga_title || 'Manhwa Chapter';
     statTotalChapters.textContent = `${currentResults.total_chapters} Episode`;
@@ -782,32 +789,27 @@ async function loadResults(jobId) {
   }
 }
 
-// 6. Build Episode Tabs
+// 6. Build Episode Tabs (Tampilan Per-Episode)
 function buildEpisodeTabs() {
   episodeTabsContainer.innerHTML = '';
-  if (currentResults.chapters.length <= 1) {
+  if (!currentResults.chapters || currentResults.chapters.length === 0) {
     episodeTabsContainer.classList.add('hidden');
     return;
   }
 
   episodeTabsContainer.classList.remove('hidden');
 
-  // "Semua Episode" tab
-  const allTab = document.createElement('button');
-  allTab.className = `px-3 py-1.5 rounded-lg font-semibold text-xs transition ${currentChapterTab === 'all' ? 'bg-brand-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`;
-  allTab.textContent = `Semua (${currentResults.total_panels})`;
-  allTab.onclick = () => {
-    currentChapterTab = 'all';
-    buildEpisodeTabs();
-    renderPanelsGrid();
-  };
-  episodeTabsContainer.appendChild(allTab);
+  // Pastikan tab aktif selalu menunjuk ke salah satu episode yang valid
+  const hasActive = currentResults.chapters.some(ch => ch.chapter_number.toString() === currentChapterTab);
+  if (!hasActive) {
+    currentChapterTab = currentResults.chapters[0].chapter_number.toString();
+  }
 
   // Each chapter tab
   currentResults.chapters.forEach(ch => {
     const tab = document.createElement('button');
     const isAct = currentChapterTab === ch.chapter_number.toString();
-    tab.className = `px-3 py-1.5 rounded-lg font-semibold text-xs whitespace-nowrap transition ${isAct ? 'bg-brand-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`;
+    tab.className = `px-3 py-1.5 rounded-lg font-semibold text-xs whitespace-nowrap transition ${isAct ? 'bg-brand-600 text-white shadow-md shadow-brand-500/20' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`;
     tab.textContent = `Ch ${ch.chapter_number} (${ch.total_panels})`;
     tab.onclick = () => {
       currentChapterTab = ch.chapter_number.toString();

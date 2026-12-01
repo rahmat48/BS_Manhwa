@@ -631,6 +631,47 @@ async def api_get_full(job_id: str, path: str):
         raise HTTPException(status_code=404, detail="Gambar panel tidak ditemukan.")
     return FileResponse(full_path, media_type="image/png")
 
+def collect_sequential_export_files(job: Dict[str, Any], panels_dir: str, selected_filenames: Optional[List[str]]):
+    """
+    Mengumpulkan file panel terpilih per episode dan mengurutkan penamaannya
+    secara berurutan (panel_001.png, panel_002.png, dst) di tiap folder episode.
+    """
+    selected_set = set(selected_filenames) if selected_filenames else None
+    export_items = []
+    chapters = job.get("result", {}).get("chapters") or []
+
+    if chapters:
+        for ch in chapters:
+            ch_folder = ch.get("chapter_folder", f"Chapter_{ch.get('chapter_number', 1):03d}")
+            seq_idx = 1
+            for p in ch.get("panels", []):
+                rel_path = p.get("rel_path", "")
+                filename = p.get("filename", "")
+                if selected_set is None or rel_path in selected_set or filename in selected_set:
+                    abs_path = os.path.join(panels_dir, rel_path.replace("/", os.sep))
+                    if os.path.exists(abs_path):
+                        ext = os.path.splitext(filename)[1] or ".png"
+                        new_name = f"panel_{seq_idx:03d}{ext}"
+                        dest_rel = f"{ch_folder}/{new_name}"
+                        export_items.append((abs_path, dest_rel))
+                        seq_idx += 1
+    else:
+        for root, dirs, files in os.walk(panels_dir):
+            dirs.sort()
+            seq_idx = 1
+            for file in sorted(files):
+                if file.lower().endswith(".png"):
+                    abs_path = os.path.join(root, file)
+                    rel_path = os.path.relpath(abs_path, panels_dir).replace("\\", "/")
+                    if selected_set is None or rel_path in selected_set or file in selected_set:
+                        rel_dir = os.path.dirname(rel_path)
+                        new_name = f"panel_{seq_idx:03d}.png"
+                        dest_rel = f"{rel_dir}/{new_name}" if rel_dir else new_name
+                        export_items.append((abs_path, dest_rel))
+                        seq_idx += 1
+
+    return export_items
+
 @app.post("/api/export-folder/{job_id}")
 async def api_export_folder(job_id: str, req: ExportFolderRequest):
     job = jobs.get(job_id)
@@ -649,19 +690,14 @@ async def api_export_folder(job_id: str, req: ExportFolderRequest):
     target_dir = os.path.join(base_target, clean_title)
     os.makedirs(target_dir, exist_ok=True)
 
-    selected_set = set(req.filenames) if req.filenames else None
+    export_items = collect_sequential_export_files(job, panels_dir, req.filenames)
     copied = 0
 
-    for root, dirs, files in os.walk(panels_dir):
-        for file in files:
-            if file.lower().endswith(".png"):
-                abs_path = os.path.join(root, file)
-                rel_path = os.path.relpath(abs_path, panels_dir).replace("\\", "/")
-                if selected_set is None or rel_path in selected_set or file in selected_set:
-                    dest_path = os.path.join(target_dir, os.path.relpath(abs_path, panels_dir))
-                    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-                    shutil.copy2(abs_path, dest_path)
-                    copied += 1
+    for abs_path, dest_rel in export_items:
+        dest_path = os.path.join(target_dir, dest_rel.replace("/", os.sep))
+        os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+        shutil.copy2(abs_path, dest_path)
+        copied += 1
 
     final_target = os.path.abspath(target_dir)
 
@@ -675,7 +711,7 @@ async def api_export_folder(job_id: str, req: ExportFolderRequest):
         "status": "success",
         "target_folder": final_target,
         "copied_files": copied,
-        "message": f"Berhasil menyimpan {copied} panel ke {final_target}"
+        "message": f"Berhasil menyimpan {copied} panel (urut) ke {final_target}"
     }
 
 @app.post("/api/open-folder")
@@ -700,19 +736,14 @@ async def api_download_zip(job_id: str, req: DownloadZipRequest):
     if not os.path.exists(panels_dir):
         raise HTTPException(status_code=404, detail="Folder panel tidak ditemukan.")
 
-    selected_set = set(req.filenames) if req.filenames else None
+    export_items = collect_sequential_export_files(job, panels_dir, req.filenames)
 
-    # Walk through panels_dir to maintain Chapter_XXX/ folder structure inside ZIP
+    # Walk through panels_dir to maintain Chapter_XXX/ folder structure inside ZIP with sequential naming
     # Use ZIP_STORED (no slow compression lag) since PNGs are already compressed.
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_STORED) as zf:
-        for root, dirs, files in os.walk(panels_dir):
-            for file in sorted(files):
-                if file.lower().endswith(".png"):
-                    abs_path = os.path.join(root, file)
-                    rel_path = os.path.relpath(abs_path, panels_dir).replace("\\", "/")
-                    if selected_set is None or rel_path in selected_set or file in selected_set:
-                        zf.write(abs_path, arcname=rel_path)
+        for abs_path, dest_rel in export_items:
+            zf.write(abs_path, arcname=dest_rel)
 
     zip_buffer.seek(0)
     title = job.get("result", {}).get("manga_title") or job.get("title", "Manhwa")
